@@ -79,3 +79,17 @@ The app runs where Ollama runs, and the emails never leave that computer.
   Do not expose it to the internet: there is no login.
 - **Not suitable:** Public hosting. They cannot run Ollama, so emails would have to go to
   an outside AI service, and the data would leave the company.
+
+## Screenshots and demo video
+
+With the app running (`uvicorn api:app --port 8000`, Ollama started), these scripts click through all three sample
+cases and save the results in `captures/` (not committed):
+
+```bash
+npm install --no-save playwright && npx playwright install chromium   # once
+node tools/capture/screenshots.js    # 19 screenshots + the Word quotation
+node tools/capture/demo_video.js     # captioned demo video (.webm, about 2.5 minutes)
+```
+
+Convert the video to MP4 with `ffmpeg -i captures/video/Quote_Assistant_demo.webm -c:v libx264 -pix_fmt yuv420p captures/video/Quote_Assistant_demo.mp4`
+(ffmpeg: `brew install ffmpeg`), or upload the .webm as it is.

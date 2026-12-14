@@ -17,3 +17,7 @@ __pycache__/
 
 web/node_modules/
 web/dist/
+
+# screenshots and videos made with tools/capture
+captures/
+node_modules/
