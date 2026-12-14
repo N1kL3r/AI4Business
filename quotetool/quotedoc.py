@@ -24,7 +24,9 @@ def build_quote(result: CheckResult, prices: list[float | None], company: str = 
     try:  # imported here so the rest of the app still works when python-docx is not installed
         from docx import Document
         from docx.enum.text import WD_ALIGN_PARAGRAPH
-        from docx.shared import Pt, RGBColor
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        from docx.shared import Cm, Pt, RGBColor
     except ImportError:
         raise RuntimeError("Writing Word files needs the 'python-docx' package (pip install python-docx)")
     NAVY = RGBColor(0x16, 0x32, 0x4F)
@@ -32,6 +34,22 @@ def build_quote(result: CheckResult, prices: list[float | None], company: str = 
     currency = _text(header["currency"]) or "USD"
     doc = Document()
     doc.styles["Normal"].font.name, doc.styles["Normal"].font.size = "Calibri", Pt(10)
+    for s in doc.sections:
+        s.left_margin = s.right_margin = Cm(1.8)
+
+    def shade(cell, fill: str) -> None:
+        props = cell._tc.get_or_add_tcPr()
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear"); shd.set(qn("w:color"), "auto"); shd.set(qn("w:fill"), fill)
+        props.append(shd)
+
+    def widths(table, cms) -> None:
+        table.autofit = False
+        for col, w in zip(table.columns, cms):
+            col.width = Cm(w)
+        for row in table.rows:
+            for cell, w in zip(row.cells, cms):
+                cell.width = Cm(w)
 
     title = doc.add_paragraph()
     run = title.add_run(company.upper())
@@ -48,13 +66,19 @@ def build_quote(result: CheckResult, prices: list[float | None], company: str = 
             cells = meta.add_row().cells
             cells[0].text, cells[1].text = k, v
             cells[0].paragraphs[0].runs[0].bold = True
+    widths(meta, [4.0, 13.4])
 
     doc.add_paragraph()
     cols = ["No.", "Part number", "Description", "Material", "Qty", "Unit", f"Unit price ({currency})", f"Total ({currency})"]
     table = doc.add_table(rows=1, cols=len(cols))
-    table.style = "Light Grid Accent 1"
-    for c, name in zip(table.rows[0].cells, cols):
+    table.style = "Table Grid"
+    for i, (c, name) in enumerate(zip(table.rows[0].cells, cols)):
         c.text = name
+        run = c.paragraphs[0].runs[0]
+        run.bold, run.font.size, run.font.color.rgb = True, Pt(9), RGBColor(0xFF, 0xFF, 0xFF)
+        shade(c, "16324F")
+        if i >= 4:
+            c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
     grand, complete = 0.0, True
     for n, (item, price) in enumerate(zip(ex.items, prices), 1):
         qty = item["quantity"].value
@@ -71,6 +95,10 @@ def build_quote(result: CheckResult, prices: list[float | None], company: str = 
             c.text = v
         for c in row[4:]:
             c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        if n % 2 == 0:
+            for c in row:
+                shade(c, "F2F5F9")
+    widths(table, [1.0, 2.6, 4.4, 2.6, 1.2, 1.6, 2.0, 2.2])
     if complete and ex.items:
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
