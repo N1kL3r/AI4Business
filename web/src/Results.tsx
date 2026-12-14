@@ -1,259 +1,436 @@
-import { useMemo, useState } from "react";
-import { Download, Copy, CheckCircle2, OctagonAlert } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  AlertCircle, AlertTriangle, ArrowRight, Check, CheckCircle2, Copy, Download, HelpCircle, Info, PauseCircle,
+} from "lucide-react";
 import { downloadQuotation } from "./api";
-import type { Issue, PastQuote, Result } from "./types";
-import { Badge, Table, Td, TINT, fieldCell, labelOf, show } from "./ui";
+import type { Issue, Item, PastQuote, Result } from "./types";
+import { Button, Chip, Empty, Legend, Table, Td, Value, age, labelOf, money, show } from "./ui";
 
 const BLOCKING = ["part_number", "quantity", "material", "drawing_ref"];
-const TIER: Record<string, [string, "ok" | "warn" | "mute"]> = {
-  exact: ["Same part number", "ok"], similar: ["Similar part", "warn"], none: ["No match", "mute"],
+const TIER: Record<string, { label: string; tone: "green" | "amber" | "gray" }> = {
+  exact: { label: "Same part", tone: "green" },
+  similar: { label: "Similar part", tone: "amber" },
+  none: { label: "No record", tone: "gray" },
 };
-const SEVERITY: Record<Issue["severity"], [string, "bad" | "warn" | "info" | "mute"]> = {
-  blocking: ["Blocking", "bad"], check: ["Check", "warn"], assumption: ["Assumption", "info"], info: ["Note", "mute"],
+const tierOf = (item: Item) => TIER[show(item.match_tier?.value)] ?? TIER.none;
+const quotesOf = (item: Item) => (item.past_quotes?.value as PastQuote[] | undefined) ?? [];
+
+const SEVERITY: Record<Issue["severity"], { title: string; hint: string; icon: typeof AlertCircle; color: string; ring: string }> = {
+  blocking: { title: "Missing information", hint: "Needed before a price can be set.", icon: AlertCircle, color: "text-rose-600", ring: "border-rose-200 bg-rose-50/40" },
+  check: { title: "To check", hint: "Confirm before the quotation goes out.", icon: HelpCircle, color: "text-amber-600", ring: "border-amber-200 bg-amber-50/30" },
+  assumption: { title: "Assumptions", hint: "Not stated by the customer. State them on the quotation.", icon: Info, color: "text-sky-600", ring: "border-sky-200 bg-sky-50/30" },
+  info: { title: "Notes", hint: "For information.", icon: Info, color: "text-slate-500", ring: "border-line bg-slate-50/40" },
 };
-const TABS = ["Parts", "Inquiry", "Past quotes", "Review items", "Quotation", "Customer reply", "Evidence"] as const;
+
+type TabId = "items" | "history" | "review" | "inquiry" | "quotation" | "reply" | "evidence";
 
 export function Results({ r }: { r: Result }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Parts");
+  const [tab, setTab] = useState<TabId>("items");
   const h = (name: string) => r.header.find((f) => f.name === name);
-  const block: [string, string, string?][] = [
-    ["Case", r.case_id, "font-mono"], ["Customer", show(h("customer")?.value)], ["Received", show(h("received_date")?.value), "font-mono"],
-    ["Deadline", show(h("deadline")?.value), "font-mono"],
-    ["Terms", [show(h("currency")?.value), show(h("incoterm")?.value)].filter(Boolean).join(" / "), "font-mono"],
-    ["Spec", show(h("specifications")?.value), "font-mono"],
+  const customer = show(h("customer")?.value);
+  const toReview = r.counts.blocking + r.counts.check;
+
+  const tabs: { id: TabId; label: string; count?: number; alert?: boolean }[] = [
+    { id: "items", label: "Line items", count: r.items.length },
+    { id: "history", label: "Quote history" },
+    { id: "review", label: "Review", count: toReview || undefined, alert: r.counts.blocking > 0 },
+    { id: "inquiry", label: "Inquiry" },
+    { id: "quotation", label: "Quotation" },
+    { id: "reply", label: "Customer reply", alert: !!r.client_email },
+    { id: "evidence", label: "Evidence" },
   ];
-  const counts: [number, string][] = [[r.items.length, "Parts"], [r.counts.blocking, "Blocking"], [r.counts.check, "Check"], [r.counts.assumption, "Assumed"]];
+
+  const facts: [string, ReactNode][] = [
+    ["Contact", <Value f={h("contact")} />],
+    ["Received", <Value f={h("received_date")} />],
+    ["Deadline", <Value f={h("deadline")} fallback="Not stated" />],
+    ["Currency", <Value f={h("currency")} />],
+    ["Incoterm", <Value f={h("incoterm")} />],
+    ["Specifications", <Value f={h("specifications")} fallback="None stated" />],
+  ];
 
   return (
-    <div className="sheet">
-      <div className="grid grid-cols-2 border-b border-ink md:grid-cols-6">
-        {block.map(([l, v, cls], i) => (
-          <div key={l} className={`min-w-0 px-4 py-3 ${i ? "md:border-l border-line" : ""}`}>
-            <div className="cap">{l}</div>
-            <div className={`mt-0.5 truncate text-[13.5px] font-medium ${cls ?? ""} ${v ? "" : "text-slate-300"}`} title={v}>{v || "–"}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="flex items-stretch border-b border-ink">
-        <div className={`w-4 shrink-0 ${r.ready ? "bg-ok" : "hazard"}`} />
-        <div className="flex flex-1 flex-wrap items-center justify-between gap-4 px-5 py-4">
-          <div>
-            <div className="font-cond text-[26px] font-bold uppercase leading-none tracking-[0.04em]">
-              {r.ready ? "Ready for pricing" : "On hold: information required"}
-            </div>
-            <div className="mt-1.5 text-[13px] text-muted">
-              {r.ready ? "Nothing essential is missing. Review the checks before a price is set."
-                : `${r.counts.blocking} essential item(s) missing. A draft reply to the customer is under Customer reply.`}
-              {r.saved && " Saved answer reused."}
+    <div className="space-y-5">
+      <section className="card">
+        <div className="flex flex-wrap items-start justify-between gap-4 px-6 pt-5">
+          <div className="min-w-0">
+            <div className="label">Request for quotation</div>
+            <h1 className="mt-0.5 truncate text-[20px] font-semibold tracking-tight text-ink">{customer || "Customer not stated"}</h1>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12.5px] text-muted">
+              <span className="font-mono">{r.case_id}</span>
+              <span className="text-faint">·</span>
+              <span>{r.items.length} line item{r.items.length === 1 ? "" : "s"}</span>
+              <span className="text-faint">·</span>
+              <span>{r.saved ? "Saved reading reused" : r.seconds ? `Read in ${r.seconds.total.toFixed(1)} s` : "Read now"}</span>
             </div>
           </div>
-          <div className="flex gap-6">
-            {counts.map(([v, l]) => (
-              <div key={l} className="text-right">
-                <div className="font-mono text-[26px] font-medium leading-none tabular-nums">{v}</div>
-                <div className="cap mt-1">{l}</div>
-              </div>
-            ))}
-          </div>
+          {r.ready
+            ? <Chip tone="green" dot>Ready for pricing</Chip>
+            : <Chip tone="red" dot>On hold</Chip>}
         </div>
-      </div>
 
-      <div className="flex flex-wrap border-b border-line px-2">
-        {TABS.map((t) => (
-          <button key={t} onClick={() => setTab(t)}
-            className={`-mb-px border-b-[3px] px-4 py-3 font-cond text-[15px] font-semibold uppercase tracking-[0.1em] ${tab === t ? "border-signal-dark text-ink" : "border-transparent text-muted hover:text-ink"}`}>
-            {t}
-          </button>
-        ))}
+        <div className={`mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 ${r.ready ? "border-emerald-200 bg-emerald-50/60" : "border-rose-200 bg-rose-50/60"}`}>
+          <div className="flex items-start gap-3">
+            {r.ready ? <CheckCircle2 size={18} className="mt-px text-emerald-600" /> : <PauseCircle size={18} className="mt-px text-rose-600" />}
+            <div className="text-[13.5px]">
+              <div className="font-medium text-ink">{r.ready ? "Nothing essential is missing" : `${r.counts.blocking} essential item${r.counts.blocking === 1 ? " is" : "s are"} missing`}</div>
+              <div className="text-muted">
+                {r.ready ? "Review the flagged points, then set the prices." : "A reply asking the customer for the missing details has been drafted."}
+              </div>
+            </div>
+          </div>
+          <Button variant="secondary" onClick={() => setTab(r.ready ? "quotation" : "reply")}>
+            {r.ready ? "Prepare quotation" : "Open draft reply"} <ArrowRight size={15} />
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-px overflow-hidden border-y border-line bg-line mt-5 md:grid-cols-4">
+          <Stat label="Line items" value={r.items.length} />
+          <Stat label="Missing" value={r.counts.blocking} tone={r.counts.blocking ? "text-rose-600" : undefined} />
+          <Stat label="To check" value={r.counts.check} tone={r.counts.check ? "text-amber-600" : undefined} />
+          <Stat label="Assumptions" value={r.counts.assumption} tone={r.counts.assumption ? "text-sky-600" : undefined} />
+        </div>
+
+        <dl className="grid gap-x-6 gap-y-3 px-6 py-4 sm:grid-cols-3 xl:grid-cols-6">
+          {facts.map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="label">{k}</dt>
+              <dd className="mt-0.5 truncate text-[13.5px]">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section className="card overflow-hidden">
+        <nav className="scroll-quiet flex overflow-x-auto border-b border-line px-3">
+          {tabs.map((t) => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-[13.5px] font-medium transition ${tab === t.id ? "border-brand text-ink" : "border-transparent text-muted hover:text-ink"}`}>
+              {t.label}
+              {t.count !== undefined && (
+                <span className={`num rounded-full px-1.5 text-[11.5px] leading-5 ${t.alert ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-muted"}`}>{t.count}</span>
+              )}
+              {t.count === undefined && t.alert && <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />}
+            </button>
+          ))}
+        </nav>
+        {tab === "items" && <ItemsTab r={r} />}
+        {tab === "history" && <HistoryTab r={r} />}
+        {tab === "review" && <ReviewTab r={r} />}
+        {tab === "inquiry" && <InquiryTab r={r} />}
+        {tab === "quotation" && <QuotationTab r={r} />}
+        {tab === "reply" && <ReplyTab r={r} />}
+        {tab === "evidence" && <EvidenceTab r={r} />}
+      </section>
+    </div>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
+  return (
+    <div className="bg-white px-6 py-3.5">
+      <div className="label">{label}</div>
+      <div className={`num mt-0.5 text-[22px] font-semibold tracking-tight ${tone ?? "text-ink"}`}>{value}</div>
+    </div>
+  );
+}
+
+function HistoryCell({ item }: { item: Item }) {
+  const t = tierOf(item);
+  const q = quotesOf(item)[0];
+  return (
+    <div className="space-y-1">
+      <Chip tone={t.tone}>{t.label}</Chip>
+      {q && (
+        <div className="max-w-[170px] text-[12px] leading-snug text-muted" title={q.description}>
+          {q.quote_id}{q.age_months != null && ` · ${age(q.age_months)} old`}
+          {show(item.match_tier?.value) === "similar" && ` · similarity ${Number(q.similarity).toFixed(2)}`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ItemsTab({ r }: { r: Result }) {
+  if (!r.items.length) return <Empty>No line items were found in this inquiry.</Empty>;
+  return (
+    <>
+      <Table head={["#", "Part", "Quantity", "Material", "Drawing", "Quote history", "Ref. price", "Customer price"]} align={{ 6: "right", 7: "right" }}>
+        {r.items.map((item, i) => {
+          const similar = show(item.match_tier?.value) === "similar";
+          const alt = show(item.material_alternatives?.value);
+          const ppu = show(item.pieces_per_unit?.value);
+          return (
+            <tr key={i} className="hover:bg-slate-50/60">
+              <Td cls="num w-10 text-muted">{i + 1}</Td>
+              <Td cls="min-w-[210px] max-w-[320px]">
+                <div className="font-medium"><Value f={item.part_number} blocking mono /></div>
+                <div className="mt-0.5 line-clamp-2 text-[12.5px] text-muted" title={show(item.description?.value)}>{show(item.description?.value)}</div>
+              </Td>
+              <Td cls="whitespace-nowrap">
+                <div className="num"><Value f={item.quantity} blocking /> {show(item.unit?.value) && <span className="text-muted">{show(item.unit?.value)}</span>}</div>
+                {ppu && <div className="text-[12px] text-muted">{ppu} pcs per {show(item.unit?.value).toLowerCase() || "unit"}</div>}
+              </Td>
+              <Td cls="min-w-[160px]">
+                <Value f={item.material} blocking />
+                {alt && <div className="mt-0.5 text-[12px] text-muted">Alternative: {alt}</div>}
+              </Td>
+              <Td><Value f={item.drawing_ref} blocking mono /></Td>
+              <Td><HistoryCell item={item} /></Td>
+              <Td cls="num whitespace-nowrap text-right">
+                {item.reference_price?.value != null
+                  ? <><div className={similar ? "text-amber-800" : "font-medium text-ink"}>{money(item.reference_price.value)}</div>
+                      {similar && <div className="text-[11.5px] text-amber-700">of a similar part</div>}</>
+                  : <span className="text-faint">—</span>}
+              </Td>
+              <Td cls="num whitespace-nowrap text-right">
+                {item.customer_price?.value != null ? <span className="font-medium text-ink">{money(item.customer_price.value)}</span> : <span className="text-faint">—</span>}
+              </Td>
+            </tr>
+          );
+        })}
+      </Table>
+      <div className="border-t border-line px-5 py-3">
+        <Legend>
+          <span>Reference price: latest past price of the same part, or of a similar part where marked.</span>
+        </Legend>
+      </div>
+    </>
+  );
+}
+
+function HistoryTab({ r }: { r: Result }) {
+  const n = (t: string) => r.items.filter((i) => show(i.match_tier?.value) === t).length;
+  return (
+    <div className="space-y-5 p-5">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-muted">
+        <span>Searched <b className="font-semibold text-ink">{r.history.count}</b> past records in <span className="font-mono text-[12.5px]">{r.history.file}</span>{r.history.is_example && " (example data)"}</span>
+        <span className="inline-flex items-center gap-1.5"><Chip tone="green">Same part</Chip> {n("exact")}</span>
+        <span className="inline-flex items-center gap-1.5"><Chip tone="amber">Similar part</Chip> {n("similar")}</span>
+        <span className="inline-flex items-center gap-1.5"><Chip tone="gray">No record</Chip> {n("none")}</span>
+      </div>
+      {r.items.map((item, i) => {
+        const t = tierOf(item);
+        const quotes = quotesOf(item);
+        return (
+          <div key={i} className="overflow-hidden rounded-lg border border-line">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="num text-[12px] text-faint">{i + 1}</span>
+                <span className="font-mono text-[12.5px] font-medium text-ink">{show(item.part_number?.value) || "No part number"}</span>
+                <span className="truncate text-[12.5px] text-muted">{show(item.description?.value)}</span>
+              </div>
+              <Chip tone={t.tone}>{t.label}</Chip>
+            </div>
+            {quotes.length ? (
+              <Table head={["Record", "Part number", "Description", "Quantity", "Price", "Date", "Customer", ...(t.label === "Similar part" ? ["Similarity"] : [])]} align={{ 3: "right", 4: "right", 7: "right" }}>
+                {quotes.map((q, k) => (
+                  <tr key={k}>
+                    <Td cls="font-mono text-[12.5px]">{q.quote_id}</Td>
+                    <Td cls="font-mono text-[12.5px]">{q.part_number}</Td>
+                    <Td cls="min-w-[200px]">{q.description}</Td>
+                    <Td cls="num whitespace-nowrap text-right">{q.quantity} {q.unit && <span className="text-muted">{q.unit}</span>}</Td>
+                    <Td cls="num whitespace-nowrap text-right font-medium text-ink">{money(q.price, q.currency)}</Td>
+                    <Td cls="whitespace-nowrap">{q.quoted_date}{q.age_months != null && <span className="text-muted"> · {age(q.age_months)} old</span>}</Td>
+                    <Td>{q.customer}</Td>
+                    {t.label === "Similar part" && <Td cls="num text-right">{Number(q.similarity).toFixed(2)}</Td>}
+                  </tr>
+                ))}
+              </Table>
+            ) : <div className="px-4 py-3 text-[13px] text-muted">{item.match_tier?.note ?? "No past record of this part or a similar one."}</div>}
+          </div>
+        );
+      })}
+      <p className="text-[12.5px] text-muted">Newest records first. A similar part is a different part: its price points to the process, not to the price of this part.</p>
+    </div>
+  );
+}
+
+function ReviewTab({ r }: { r: Result }) {
+  if (!r.issues.length) return <Empty>Nothing needs attention.</Empty>;
+  const order: Issue["severity"][] = ["blocking", "check", "assumption", "info"];
+  return (
+    <div className="space-y-6 p-5">
+      {order.map((sev) => {
+        const list = r.issues.filter((i) => i.severity === sev);
+        if (!list.length) return null;
+        const s = SEVERITY[sev];
+        const Icon = s.icon;
+        return (
+          <div key={sev}>
+            <div className="mb-2 flex items-baseline gap-2">
+              <h3 className="text-[13.5px] font-semibold text-ink">{s.title}</h3>
+              <span className="num text-[12px] text-muted">{list.length}</span>
+              <span className="text-[12.5px] text-muted">· {s.hint}</span>
+            </div>
+            <ul className={`divide-y divide-line overflow-hidden rounded-lg border ${s.ring}`}>
+              {list.map((i, k) => (
+                <li key={k} className="flex gap-3 bg-white/70 px-4 py-3">
+                  <Icon size={16} className={`mt-0.5 shrink-0 ${s.color}`} />
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] text-muted">
+                      <span className="font-medium text-body">{i.where === "header" ? "Inquiry" : i.where.replace(/^line/, "Line")}</span> · {labelOf(i.field)}
+                    </div>
+                    <div className="mt-0.5 text-[13.5px] leading-relaxed text-ink">{i.message}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function InquiryTab({ r }: { r: Result }) {
+  return (
+    <div className="grid gap-0 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      <div className="border-b border-line p-5 lg:border-b-0 lg:border-r">
+        <h3 className="mb-3 text-[13.5px] font-semibold text-ink">Details read from the inquiry</h3>
+        <dl className="divide-y divide-line">
+          {r.header.map((f) => (
+            <div key={f.name} className="grid grid-cols-[130px_1fr] gap-3 py-2.5">
+              <dt className="text-[13px] text-muted">{labelOf(f.name)}</dt>
+              <dd className="text-[13.5px]"><Value f={f} fallback="Not stated" /></dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-4"><Legend /></div>
       </div>
       <div className="p-5">
-        {tab === "Inquiry" && <InquiryTab r={r} />}
-        {tab === "Parts" && <PartsTab r={r} />}
-        {tab === "Past quotes" && <PastTab r={r} />}
-        {tab === "Review items" && <IssuesTab r={r} />}
-        {tab === "Quotation" && <QuotationTab r={r} />}
-        {tab === "Customer reply" && <ReplyTab r={r} />}
-        {tab === "Evidence" && <EvidenceTab r={r} />}
+        <h3 className="mb-3 text-[13.5px] font-semibold text-ink">Original message</h3>
+        <pre className="scroll-quiet max-h-[560px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-slate-50/60 p-4 font-sans text-[13px] leading-relaxed text-body">{r.text}</pre>
       </div>
     </div>
   );
 }
 
-const Legend = ({ children }: { children?: React.ReactNode }) => (
-  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
-    <Badge kind="warn">Check</Badge><Badge kind="bad">Missing</Badge><Badge kind="info">Assumed</Badge>{children}
-  </div>
-);
-
-function InquiryTab({ r }: { r: Result }) {
-  return (
-    <>
-      <div className="grid gap-x-8 md:grid-cols-3">
-        {r.header.map((f) => {
-          const empty = !show(f.value);
-          return (
-            <div key={f.name} className="border-b border-line py-2.5">
-              <div className="cap">{labelOf(f.name)}</div>
-              <div className={`mt-0.5 ${empty ? "text-slate-400" : ""} ${f.status === "missing" ? "" : TINT[f.status].replace(/bg-\S+/, "")}`}>
-                {show(f.value) || "Not stated"}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <Legend>Uncoloured values were stated in the inquiry.</Legend>
-    </>
-  );
-}
-
-const PART_COLS = ["part_number", "description", "quantity", "unit", "pieces_per_unit", "material", "drawing_ref"];
-
-function PartsTab({ r }: { r: Result }) {
-  if (!r.items.length) return <p>No parts were found.</p>;
-  const mono = ["part_number", "drawing_ref"], num = ["quantity", "pieces_per_unit"];
-  return (
-    <>
-      <Table head={[...PART_COLS.map((k) => (k === "pieces_per_unit" ? "Pcs / unit" : labelOf(k))), "Past match", "Ref. price", "Customer price"]}>
-        {r.items.map((item, i) => (
-          <tr key={i}>
-            {PART_COLS.map((k) => {
-              const c = fieldCell(item[k], BLOCKING.includes(k), item[k]?.status === "missing" && BLOCKING.includes(k) ? "Not stated" : "");
-              return <Td key={k} cls={`${c.cls} ${mono.includes(k) ? "font-mono text-[13px]" : ""} ${num.includes(k) ? "text-right tabular-nums" : ""}`}>{c.text}</Td>;
-            })}
-            <Td><Badge kind={(TIER[show(item.match_tier?.value)] ?? TIER.none)[1]}>{(TIER[show(item.match_tier?.value)] ?? TIER.none)[0]}</Badge></Td>
-            <Td cls={`text-right font-mono tabular-nums ${item.reference_price ? TINT[item.reference_price.status] : ""}`}>{show(item.reference_price?.value)}</Td>
-            <Td cls="text-right font-mono tabular-nums">{show(item.customer_price?.value)}</Td>
-          </tr>
-        ))}
-      </Table>
-      <Legend>Reference price is the latest past quote of the same part, or of a similar part when marked so.</Legend>
-    </>
-  );
-}
-
-function PastTab({ r }: { r: Result }) {
-  const rows = r.items.flatMap((item) =>
-    ((item.past_quotes?.value as PastQuote[]) ?? []).map((q) => ({ part: show(item.part_number.value), tier: show(item.match_tier.value), q })));
-  const tiers = r.items.map((i) => show(i.match_tier?.value));
-  const n = (t: string) => tiers.filter((x) => x === t).length;
-  return (
-    <>
-      <p className="mb-4 text-sm">
-        Compared with <b>{r.history.count} past quotes</b> in <code className="font-mono text-[13px]">{r.history.file}</code>:{" "}
-        <b>{n("exact")}</b> part(s) quoted before with the same part number, <b>{n("similar")}</b> only with a similar description (check),{" "}
-        <b>{n("none")}</b> not found.
-      </p>
-      {rows.length ? (
-        <>
-          <Table head={["Part in inquiry", "Match", "Past part number", "Past description", "Price", "Currency", "Quantity", "Quoted on", "Customer", "Quote id", "Similarity", "Row in file"]}>
-            {rows.map(({ part, tier, q }, i) => (
-              <tr key={i}>
-                <Td cls="font-mono text-[13px]">{part}</Td>
-                <Td><Badge kind={(TIER[tier] ?? TIER.none)[1]}>{(TIER[tier] ?? TIER.none)[0]}</Badge></Td>
-                <Td cls="font-mono text-[13px]">{q.part_number}</Td><Td>{q.description}</Td>
-                <Td cls="text-right font-mono tabular-nums">{q.price}</Td><Td>{q.currency}</Td><Td cls="text-right tabular-nums">{q.quantity}</Td>
-                <Td cls="whitespace-nowrap">{q.quoted_date}</Td><Td>{q.customer}</Td><Td cls="font-mono text-[13px]">{q.quote_id}</Td>
-                <Td cls="text-right tabular-nums">{q.similarity}</Td><Td cls="text-right tabular-nums">{q.source_row}</Td>
-              </tr>
-            ))}
-          </Table>
-          <p className="mt-3 text-xs text-muted">Newest first. “Row in file” is the row in the past-quotes file, so the original quote can be looked up. A similar match is a different part: its price is only a pointer.</p>
-        </>
-      ) : <p>No past quotes found for any part.</p>}
-    </>
-  );
-}
-
-function IssuesTab({ r }: { r: Result }) {
-  if (!r.issues.length) return <p>Nothing needs attention.</p>;
-  return (
-    <Table head={["Where", "Field", "Severity", "Message"]}>
-      {r.issues.map((i, k) => (
-        <tr key={k}><Td cls="whitespace-nowrap font-mono text-[13px]">{i.where}</Td><Td>{labelOf(i.field)}</Td>
-          <Td><Badge kind={SEVERITY[i.severity][1]}>{SEVERITY[i.severity][0]}</Badge></Td><Td>{i.message}</Td></tr>
-      ))}
-    </Table>
-  );
-}
-
 function QuotationTab({ r }: { r: Result }) {
-  const suggest = (item: Result["items"][number]) =>
+  const suggest = (item: Item) =>
     (item.customer_price?.value as number | null) ?? (show(item.match_tier?.value) === "exact" ? (item.reference_price?.value as number) : null);
-  const basis = (item: Result["items"][number]) =>
+  const basis = (item: Item) =>
     item.customer_price?.value != null ? "Last price to this customer"
-      : show(item.match_tier?.value) === "exact" ? "Latest past price" : "No reference";
+      : show(item.match_tier?.value) === "exact" ? "Latest price of this part" : "No price on record";
   const [prices, setPrices] = useState<string[]>(() => r.items.map((i) => String(suggest(i) ?? "")));
-  const [company, setCompany] = useState("[Company name]");
+  const [company, setCompany] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const currency = show(r.header.find((f) => f.name === "currency")?.value);
   const nums = prices.map((p) => (p.trim() === "" || isNaN(Number(p)) ? null : Number(p)));
   const total = useMemo(() => r.items.reduce((s, it, i) => s + (nums[i] ?? 0) * (Number(it.quantity?.value) || 0), 0), [prices]);
+  const fmt = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  if (!r.ready) return <p>The quotation can be prepared once the missing information is in. See Review items and Customer reply.</p>;
+  if (!r.ready) return (
+    <div className="flex items-start gap-3 p-6 text-[13.5px] text-body">
+      <AlertTriangle size={17} className="mt-px shrink-0 text-amber-600" />
+      <span>The quotation can be prepared once the missing information has arrived. See <b>Review</b> and <b>Customer reply</b>.</span>
+    </div>
+  );
   return (
-    <>
-      <p className="mb-4 max-w-3xl text-sm text-muted">
-        Set the unit price per line. The suggestion is the last price quoted to this customer for the same part, else the latest past price of that part.
-        The price is your decision; the tool never sets it.
+    <div className="p-5">
+      <p className="mb-4 max-w-3xl text-[13px] text-muted">
+        Enter the unit price for each line. The suggestion is the last price to this customer for the same part, otherwise the latest price of that part.
+        Similar parts are never pre-filled. The price is always your decision.
       </p>
-      <Table head={["Part", "Qty", "Unit price", "Basis", "Line total"]}>
-        {r.items.map((item, i) => (
-          <tr key={i}>
-            <Td cls="font-mono text-[13px]">{show(item.part_number.value)}</Td>
-            <Td cls="tabular-nums">{show(item.quantity.value)}</Td>
-            <Td><input value={prices[i]} inputMode="decimal" onChange={(e) => setPrices(prices.map((p, j) => (j === i ? e.target.value : p)))}
-              className="w-32 border border-line bg-white px-3 py-1.5 text-right font-mono outline-none focus:border-ink" /></Td>
-            <Td cls="text-muted">{basis(item)}</Td>
-            <Td cls="text-right font-mono tabular-nums">{nums[i] != null ? (nums[i]! * (Number(item.quantity.value) || 0)).toLocaleString(undefined, { minimumFractionDigits: 2 }) : ""}</Td>
-          </tr>
-        ))}
-      </Table>
-      <div className="mt-3 text-right font-mono text-lg font-medium">Total {total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
-      <div className="mt-6 flex flex-wrap items-end gap-4">
-        <label className="block"><span className="cap">Company name on the quotation</span>
-          <input value={company} onChange={(e) => setCompany(e.target.value)} className="mt-1 block w-72 border border-line bg-white px-3 py-2.5 outline-none focus:border-ink" /></label>
-        <button onClick={() => downloadQuotation(r.case_id, nums, company).then(() => setError(""), (e) => setError(String(e.message)))}
-          className="flex items-center gap-2 bg-signal px-6 py-3 font-cond text-[16px] font-bold uppercase tracking-[0.1em] text-ink hover:bg-signal-dark">
-          <Download size={15} /> Download quotation (.docx)
-        </button>
+      <div className="overflow-hidden rounded-lg border border-line">
+        <Table head={["Part", "Quantity", `Unit price${currency ? ` (${currency})` : ""}`, "Basis", "Line total"]} align={{ 1: "right", 4: "right" }}>
+          {r.items.map((item, i) => (
+            <tr key={i}>
+              <Td cls="font-mono text-[12.5px] text-ink">{show(item.part_number.value)}</Td>
+              <Td cls="num whitespace-nowrap text-right">{show(item.quantity.value)} <span className="text-muted">{show(item.unit?.value)}</span></Td>
+              <Td>
+                <input value={prices[i]} inputMode="decimal" placeholder="0.00" aria-label={`Unit price for ${show(item.part_number.value)}`}
+                  onChange={(e) => setPrices(prices.map((p, j) => (j === i ? e.target.value : p)))}
+                  className="num w-36 rounded-md border border-line-strong bg-white px-3 py-1.5 text-right text-ink shadow-sm outline-none focus:border-brand focus:ring-4 focus:ring-brand/10" />
+              </Td>
+              <Td cls="text-muted">{basis(item)}</Td>
+              <Td cls="num whitespace-nowrap text-right font-medium text-ink">{nums[i] != null ? fmt(nums[i]! * (Number(item.quantity.value) || 0)) : ""}</Td>
+            </tr>
+          ))}
+        </Table>
+        <div className="flex justify-end border-t border-line bg-slate-50/80 px-4 py-3 text-[14px]">
+          <span className="text-muted">Total{currency && ` (${currency})`}</span>
+          <span className="num ml-6 w-36 text-right font-semibold text-ink">{fmt(total)}</span>
+        </div>
       </div>
-      {error && <div className="mt-3 border-l-4 border-signal-dark bg-[#fff6bf] px-4 py-2.5 text-[13px]">{error}</div>}
-      <p className="mt-3 text-xs text-muted">Opens in Word for editing. It carries a signature line and is not valid until a person signs it.</p>
-    </>
+      <div className="mt-5 flex flex-wrap items-end gap-3">
+        <label className="block">
+          <span className="label">Company name on the quotation</span>
+          <input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Your company"
+            className="mt-1 block w-72 rounded-lg border border-line-strong bg-white px-3 py-2 text-ink shadow-sm outline-none placeholder:text-faint focus:border-brand focus:ring-4 focus:ring-brand/10" />
+        </label>
+        <Button variant="primary" disabled={busy}
+          onClick={() => { setBusy(true); downloadQuotation(r.case_id, nums, company || "[Company name]").then(() => setError(""), (e) => setError(String(e.message))).finally(() => setBusy(false)); }}>
+          <Download size={15} /> Download quotation (.docx)
+        </Button>
+      </div>
+      {error && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">{error}</div>}
+      <p className="mt-3 text-[12px] text-muted">The document opens in Word for final editing. It carries a signature line and is valid only once signed.</p>
+    </div>
   );
 }
 
 function ReplyTab({ r }: { r: Result }) {
   const [text, setText] = useState(r.client_email ?? "");
-  if (!r.client_email) return <p>Nothing essential is missing, so there is no need to ask the customer.</p>;
+  const [copied, setCopied] = useState(false);
+  if (!r.client_email) return (
+    <div className="flex items-start gap-3 p-6 text-[13.5px] text-body">
+      <CheckCircle2 size={17} className="mt-px shrink-0 text-emerald-600" />
+      <span>Nothing essential is missing, so there is no need to write to the customer before quoting.</span>
+    </div>
+  );
   const save = () => {
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     Object.assign(document.createElement("a"), { href: url, download: `reply_${r.case_id}.txt` }).click();
     URL.revokeObjectURL(url);
   };
+  const contact = show(r.header.find((f) => f.name === "contact")?.value);
   return (
-    <>
-      <div className="cap mb-2">Edit before sending</div>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={12}
-        className="w-full max-w-3xl border border-line bg-sub p-4 font-mono text-[13px] leading-relaxed outline-none focus:border-ink" />
-      <div className="mt-3 flex gap-3">
-        <button onClick={() => navigator.clipboard.writeText(text)} className="flex items-center gap-2 border border-ink px-5 py-2 font-cond text-[15px] font-semibold uppercase tracking-[0.1em] hover:bg-ink hover:text-white"><Copy size={14} /> Copy</button>
-        <button onClick={save} className="flex items-center gap-2 border border-ink px-5 py-2 font-cond text-[15px] font-semibold uppercase tracking-[0.1em] hover:bg-ink hover:text-white"><Download size={14} /> Download (.txt)</button>
+    <div className="p-5">
+      <div className="max-w-3xl overflow-hidden rounded-lg border border-line">
+        <div className="flex items-center gap-3 border-b border-line bg-slate-50/80 px-4 py-2.5 text-[13px]">
+          <span className="text-muted">To</span><span className="text-ink">{contact || "Customer"}</span>
+          <span className="ml-auto text-[12px] text-muted">Draft. Edit before sending.</span>
+        </div>
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={14} aria-label="Reply to the customer"
+          className="block w-full resize-y bg-white p-4 text-[13.5px] leading-relaxed text-ink outline-none" />
       </div>
-    </>
+      <div className="mt-3 flex gap-2">
+        <Button variant="primary" onClick={() => navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); })}>
+          {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy text"}
+        </Button>
+        <Button onClick={save}><Download size={15} /> Download (.txt)</Button>
+      </div>
+    </div>
   );
 }
+
+const STATUS_LABEL: Record<string, [string, "green" | "red" | "amber" | "blue"]> = {
+  found: ["Stated", "green"], missing: ["Missing", "red"], needs_review: ["Check", "amber"], inferred: ["Assumed", "blue"],
+};
 
 function EvidenceTab({ r }: { r: Result }) {
   return (
     <>
-      <p className="mb-3 text-sm text-muted">Every value with the exact text it was taken from.</p>
-      <Table head={["Where", "Field", "Value", "Status", "Evidence", "Note"]}>
-        {r.evidence.map((e, i) => (
-          <tr key={i}><Td cls="font-mono text-[13px]">{e.where}</Td><Td>{labelOf(e.field)}</Td><Td>{e.value}</Td><Td>{e.status}</Td>
-            <Td cls="font-mono text-xs text-muted">{e.evidence}</Td><Td cls="text-muted">{e.note}</Td></tr>
-        ))}
-      </Table>
+      <p className="px-5 pt-4 text-[13px] text-muted">Every value with the exact words in the inquiry it was taken from.</p>
+      <div className="mt-3">
+        <Table head={["Where", "Field", "Value", "Status", "Source text", "Note"]}>
+          {r.evidence.map((e, i) => {
+            const s = STATUS_LABEL[e.status];
+            return (
+              <tr key={i}>
+                <Td cls="whitespace-nowrap text-muted">{e.where === "inquiry" ? "Inquiry" : e.where.replace(/^line/, "Line")}</Td>
+                <Td cls="whitespace-nowrap">{labelOf(e.field)}</Td>
+                <Td cls="text-ink">{e.value || undefined}</Td>
+                <Td>{s ? <Chip tone={s[1]}>{s[0]}</Chip> : e.status}</Td>
+                <Td cls="min-w-[220px]">{e.evidence ? <span className="rounded bg-amber-50 px-1 py-0.5 font-mono text-[12px] text-amber-950 ring-1 ring-amber-200/70">{e.evidence}</span> : undefined}</Td>
+                <Td cls="min-w-[200px] text-[12.5px] text-muted">{e.note || undefined}</Td>
+              </tr>
+            );
+          })}
+        </Table>
+      </div>
     </>
   );
 }

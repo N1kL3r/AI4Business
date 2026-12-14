@@ -13,11 +13,14 @@ export interface PastQuote {
   price: number;
   currency: string;
   quantity: string;
+  unit?: string;
   quoted_date: string;
   customer: string;
   quote_id: string;
+  record_type?: string;
   similarity: number;
   source_row: number;
+  age_months?: number | null;
 }
 
 export type Item = Record<string, Field>;
@@ -35,6 +38,7 @@ export interface Result {
   sources: string[];
   warnings: string[];
   saved: boolean;
+  seconds?: { read_input: number; extract: number; match_and_check: number; total: number };
   ready: boolean;
   counts: Record<Issue["severity"], number>;
   history: HistoryInfo;
@@ -61,4 +65,5 @@ export interface ServerStatus {
 export interface Settings {
   mode: "ai" | "rules";
   model: string;
+  fresh: boolean;
 }

@@ -2,7 +2,7 @@ import type { Result, ServerStatus, Settings } from "./types";
 
 export async function getStatus(s: Settings): Promise<ServerStatus> {
   const r = await fetch(`/api/status?mode=${s.mode}&model=${encodeURIComponent(s.model)}`);
-  if (!r.ok) throw new Error("The backend is not running. Start it with: uvicorn api:app --port 8000");
+  if (!r.ok) throw new Error("The server is not running. Start it with: uvicorn api:app --port 8000");
   return r.json();
 }
 
@@ -19,6 +19,7 @@ export async function analyze(input: Input, s: Settings): Promise<Result | { err
   form.append("sample", input.sample);
   form.append("mode", s.mode);
   form.append("model", s.model);
+  form.append("fresh", String(s.fresh));
   const r = await fetch("/api/analyze", { method: "POST", body: form });
   if (!r.ok) throw new Error(`Server error (${r.status})`);
   return r.json();

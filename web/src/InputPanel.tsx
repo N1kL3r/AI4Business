@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
-import { Loader2, Paperclip, X } from "lucide-react";
+import { ChevronDown, FileText, Loader2, Paperclip, ShieldCheck, Sparkles, UploadCloud, X } from "lucide-react";
 import type { Input } from "./api";
 import type { ServerStatus, Settings } from "./types";
+import { Button, Segmented } from "./ui";
 
 type Tab = "upload" | "paste" | "sample";
-const TABS: [Tab, string][] = [["upload", "Files"], ["paste", "Text"], ["sample", "Samples"]];
 
 interface Props {
   status: ServerStatus | null;
@@ -15,12 +15,15 @@ interface Props {
   messages: { warnings: string[]; sources: string[] };
 }
 
+const sampleName = (s: string) => s.replace(/_/g, " ").replace(/^case0?(\d+)/i, "Case $1 ·").replace(/customer (\w+)/i, "Customer $1");
+
 export function InputPanel({ status, settings, onSettings, loading, onRun, messages }: Props) {
   const [tab, setTab] = useState<Tab>("upload");
   const [files, setFiles] = useState<File[]>([]);
   const [pasted, setPasted] = useState("");
   const [sample, setSample] = useState("");
   const [drag, setDrag] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const add = (list: FileList | null) => list && setFiles((f) => [...f, ...Array.from(list)]);
@@ -30,93 +33,118 @@ export function InputPanel({ status, settings, onSettings, loading, onRun, messa
     onRun({ files: tab === "upload" ? files : [], pasted: tab === "paste" ? pasted : "", sample: tab === "sample" ? chosenSample : "" });
 
   return (
-    <div className="flex h-full flex-col gap-6 p-5">
-      <section>
-        <div className="cap mb-2">01 &nbsp;Inquiry</div>
-        <div className="grid grid-cols-3 border border-ink">
-          {TABS.map(([id, name]) => (
-            <button key={id} onClick={() => setTab(id)}
-              className={`py-2 font-cond text-[14px] font-semibold uppercase tracking-[0.1em] ${tab === id ? "bg-ink text-white" : "text-muted hover:bg-sub hover:text-ink"} ${id !== "upload" ? "border-l border-ink" : ""}`}>
-              {name}
-            </button>
-          ))}
-        </div>
+    <div className="flex min-h-full flex-col gap-6 p-5">
+      <div>
+        <h2 className="text-[15px] font-semibold text-ink">New inquiry</h2>
+        <p className="mt-0.5 text-[12.5px] text-muted">Load a customer request to check it and prepare a quotation.</p>
+      </div>
 
-        <div className="mt-3">
-          {tab === "upload" && (
-            <>
-              <div onClick={() => inputRef.current?.click()}
-                onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-                onDrop={(e) => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}
-                className={`cursor-pointer border border-dashed px-4 py-8 text-center transition ${drag ? "border-ink bg-signal/30" : "border-slate-400 bg-sub hover:border-ink"}`}>
-                <div className="font-cond text-[17px] font-semibold uppercase tracking-wide">Drop files or click</div>
-                <div className="mt-1.5 text-[12px] leading-snug text-muted">
-                  .eml .msg .mbox · WhatsApp, Teams, Slack exports · Word · Excel · PDF · text · HTML · ZIP.
-                  Several files are read as one inquiry.
-                </div>
-                <input ref={inputRef} type="file" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+      <section className="space-y-3">
+        <Segmented<Tab> value={tab} onChange={setTab} options={[["upload", "Upload"], ["paste", "Paste text"], ["sample", "Samples"]]} />
+
+        {tab === "upload" && (
+          <>
+            <div role="button" tabIndex={0} onClick={() => inputRef.current?.click()}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && inputRef.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+              onDrop={(e) => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}
+              className={`cursor-pointer rounded-xl border border-dashed px-4 py-7 text-center transition ${drag ? "border-brand bg-brand-soft" : "border-line-strong bg-slate-50/60 hover:border-brand/60 hover:bg-brand-soft/50"}`}>
+              <div className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-white shadow-sm ring-1 ring-line">
+                <UploadCloud size={18} className="text-brand" />
               </div>
-              {files.length > 0 && (
-                <ul className="mt-2 divide-y divide-line border border-line">
-                  {files.map((f, i) => (
-                    <li key={i} className="flex items-center gap-2 px-2.5 py-1.5">
-                      <Paperclip size={13} className="shrink-0 text-muted" />
-                      <span className="flex-1 truncate font-mono text-[12px]">{f.name}</span>
-                      <span className="font-mono text-[11px] text-muted">{(f.size / 1024).toFixed(0)}K</span>
-                      <button aria-label="Remove" onClick={() => setFiles(files.filter((_, j) => j !== i))} className="text-muted hover:text-bad"><X size={14} /></button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-          {tab === "paste" && (
-            <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={11}
-              placeholder="Paste an email, a chat conversation or notes. From, Date and Subject lines are optional."
-              className="w-full resize-y border border-line bg-sub p-3 font-mono text-[12px] leading-relaxed outline-none focus:border-ink" />
-          )}
-          {tab === "sample" && (
-            <select value={chosenSample} onChange={(e) => setSample(e.target.value)}
-              className="w-full border border-line bg-sub p-2.5 font-mono text-[12px] outline-none focus:border-ink">
-              {status?.samples.map((s) => <option key={s}>{s}</option>)}
-            </select>
-          )}
-
-          {messages.sources.map((s) => <div key={s} className="mt-2 font-mono text-[11px] text-muted">▸ {s}</div>)}
-          {messages.warnings.map((w) => (
-            <div key={w} className="mt-2 border-l-[3px] border-signal-dark bg-[#fff6bf] px-3 py-2 text-[12px] leading-snug">{w}</div>
-          ))}
-        </div>
-      </section>
-
-      <section>
-        <div className="cap mb-2">02 &nbsp;Reader</div>
-        <div className="grid grid-cols-2 border border-ink">
-          {(["ai", "rules"] as const).map((m) => (
-            <button key={m} onClick={() => onSettings({ ...settings, mode: m })}
-              className={`py-2 font-cond text-[14px] font-semibold uppercase tracking-[0.1em] ${settings.mode === m ? "bg-ink text-white" : "text-muted hover:bg-sub hover:text-ink"} ${m === "rules" ? "border-l border-ink" : ""}`}>
-              {m === "ai" ? "AI model" : "Rules only"}
-            </button>
-          ))}
-        </div>
-        {settings.mode === "ai" && (
-          <input value={settings.model} onChange={(e) => onSettings({ ...settings, model: e.target.value })} spellCheck={false}
-            className="mt-2 w-full border border-line bg-white px-2.5 py-2 font-mono text-[12px] outline-none focus:border-ink" />
+              <div className="mt-3 text-[13.5px] font-medium text-ink">
+                <span className="text-brand">Choose files</span> or drag them here
+              </div>
+              <div className="mt-1 text-[12px] leading-snug text-muted">
+                Email (.eml, .msg), PDF, Word, Excel, chat exports or ZIP. Several files are read as one inquiry.
+              </div>
+              <input ref={inputRef} type="file" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+            </div>
+            {files.length > 0 && (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {files.map((f, i) => (
+                  <li key={i} className="flex items-center gap-2.5 px-3 py-2">
+                    <Paperclip size={14} className="shrink-0 text-faint" />
+                    <span className="flex-1 truncate text-[13px] text-ink">{f.name}</span>
+                    <span className="num text-[12px] text-muted">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+                    <button aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                      className="rounded p-0.5 text-faint hover:bg-slate-100 hover:text-ink"><X size={14} /></button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         )}
-        <p className="mt-2 text-[12px] leading-snug text-muted">
-          {settings.mode === "ai" ? status?.model.message : "Fixed patterns, no AI. Faster, but only reliable for familiar layouts."}
-        </p>
+
+        {tab === "paste" && (
+          <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={12}
+            placeholder="Paste the email, chat message or notes here. From, Date and Subject lines help but are optional."
+            className="w-full resize-y rounded-lg border border-line-strong bg-white p-3 text-[13px] leading-relaxed text-ink shadow-sm outline-none placeholder:text-faint focus:border-brand focus:ring-4 focus:ring-brand/10" />
+        )}
+
+        {tab === "sample" && (
+          <div className="space-y-2">
+            {status?.samples.length ? status.samples.map((s) => (
+              <label key={s} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition ${chosenSample === s ? "border-brand bg-brand-soft/60 ring-1 ring-brand" : "border-line hover:border-line-strong"}`}>
+                <input type="radio" name="sample" checked={chosenSample === s} onChange={() => setSample(s)} className="accent-[var(--color-brand)]" />
+                <FileText size={15} className="text-muted" />
+                <span className="text-[13px] font-medium text-ink">{sampleName(s)}</span>
+              </label>
+            )) : <p className="text-[13px] text-muted">No sample inquiries found in data/inbox.</p>}
+          </div>
+        )}
+
+        {messages.sources.length > 0 && (
+          <div className="space-y-1">
+            {messages.sources.map((s) => <div key={s} className="truncate text-[12px] text-muted" title={s}>Read: {s}</div>)}
+          </div>
+        )}
+        {messages.warnings.map((w) => (
+          <div key={w} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] leading-snug text-amber-900">{w}</div>
+        ))}
       </section>
 
-      <button onClick={run} disabled={!ready || loading}
-        className="flex items-center justify-center gap-2 bg-signal py-3.5 font-cond text-[17px] font-bold uppercase tracking-[0.12em] text-ink transition hover:bg-signal-dark disabled:cursor-not-allowed disabled:bg-sub disabled:text-slate-400">
-        {loading && <Loader2 size={16} className="animate-spin" />}
-        {loading ? "Reading" : "Read inquiry"}
-      </button>
+      <section className="space-y-2.5">
+        <div className="label">Reading method</div>
+        <Segmented<Settings["mode"]> value={settings.mode} onChange={(mode) => onSettings({ ...settings, mode })}
+          options={[["ai", "AI model"], ["rules", "Rules only"]]} />
+        <p className="text-[12px] leading-snug text-muted">
+          {settings.mode === "ai"
+            ? status?.model.ok ? "Reads any layout and language. Every value is checked against the inquiry text." : "The AI model is not running. Start Ollama on this computer, or switch to Rules only. Saved readings of the samples still open."
+            : "Fixed patterns without AI. Fast, but reliable only for familiar layouts."}
+        </p>
+        {settings.mode === "ai" && (
+          <div>
+            <button onClick={() => setAdvanced(!advanced)} className="inline-flex items-center gap-1 text-[12px] font-medium text-muted hover:text-ink">
+              <ChevronDown size={14} className={`transition ${advanced ? "rotate-180" : ""}`} /> Advanced
+            </button>
+            {advanced && (
+              <div className="mt-2 space-y-3 rounded-lg border border-line bg-slate-50/60 p-3">
+                <label className="block">
+                  <span className="label">Model</span>
+                  <input value={settings.model} onChange={(e) => onSettings({ ...settings, model: e.target.value })} spellCheck={false}
+                    className="mt-1 w-full rounded-md border border-line-strong bg-white px-2.5 py-1.5 font-mono text-[12.5px] text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10" />
+                </label>
+                <label className="flex items-start gap-2 text-[12.5px] text-body">
+                  <input type="checkbox" checked={settings.fresh} onChange={(e) => onSettings({ ...settings, fresh: e.target.checked })}
+                    className="mt-0.5 accent-[var(--color-brand)]" />
+                  Read again instead of reusing a saved answer
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
-      <p className="mt-auto text-[11.5px] leading-snug text-muted">
-        Everything stays on this computer. Answers are saved in data/lake/. A person signs every quotation.
-      </p>
+      <Button variant="primary" onClick={run} disabled={!ready || loading} className="h-11 w-full text-[14px]">
+        {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+        {loading ? "Reading inquiry…" : "Read inquiry"}
+      </Button>
+
+      <div className="mt-auto flex gap-2.5 rounded-lg bg-slate-50 p-3 text-[12px] leading-snug text-muted">
+        <ShieldCheck size={16} className="mt-px shrink-0 text-emerald-600" />
+        <span>All processing stays on this computer. Prices are set and quotations signed by a person.</span>
+      </div>
     </div>
   );
 }
