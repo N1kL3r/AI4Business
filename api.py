@@ -84,8 +84,10 @@ def analyze(files: list[UploadFile] = File(default=[]), pasted: str = Form(""), 
     history, hist = _history()
     result = qt.check(extraction, email)
     customer = result.extraction.header["customer"].value
-    match_items(result.extraction.items, history)
-    match_customer(result.extraction.items, history, customer)
+    received = result.extraction.header["received_date"]
+    inquiry_date = received.value if received.present else None  # only past quotes from before the inquiry
+    match_items(result.extraction.items, history, inquiry_date)
+    match_customer(result.extraction.items, history, customer, inquiry_date)
     result.issues += match_issues(result.extraction.items) + customer_issues(result.extraction.items, customer)
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / f"{email.case_id}.txt").write_text(email.text, encoding="utf-8")

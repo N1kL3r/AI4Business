@@ -11,6 +11,8 @@ row in the history file, so every reference price can be traced back to where it
 """
 from __future__ import annotations
 
+import re
+
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -21,6 +23,42 @@ from .schema import Field, Status
 # Tune this once real history data is loaded.
 SIMILARITY_THRESHOLD = 0.5
 MAX_SIMILAR = 3  # how many similar past quotes to list per part
+
+
+PIECE_UNITS = {"EA", "PC", "PCS", "PIECE", "PIECES"}
+
+
+def _month_index(date) -> int | None:
+    """'2025-06' or '2025-06-16' -> months since year 0, to compare and subtract dates by month."""
+    m = re.match(r"\s*(\d{4})-(\d{1,2})", str(date or ""))
+    return int(m.group(1)) * 12 + int(m.group(2)) - 1 if m else None
+
+
+def before_date(history: list[dict], inquiry_date) -> list[dict]:
+    """Only past quotes from months before the inquiry month: what the sales team could have known then.
+    Quotes without a readable date are left out, because we cannot tell whether they came earlier."""
+    cutoff = _month_index(inquiry_date)
+    if cutoff is None:
+        return history
+    return [h for h in history if (m := _month_index(h.get("quoted_date"))) is not None and m < cutoff]
+
+
+def owner_rule(tier: str, age_months: int | None) -> str:
+    """The owner's rule (phone call, 13 December 2026) for what a past quote is good for."""
+    if tier == "similar":
+        return "a reference for the process, not for the price"
+    if age_months is None:
+        return "age unknown: check the date before using the price"
+    if age_months < 12:
+        return "usable as a price anchor (less than one year old)"
+    if age_months < 24:
+        return "recalculate material price and exchange rate (one to two years old)"
+    return "only a reference for the process (more than two years old)"
+
+
+def _unit(value) -> str:
+    u = str(value or "").strip().upper()
+    return "EA" if u in PIECE_UNITS else u
 
 
 def _normalize(part_number) -> str:
@@ -50,9 +88,12 @@ def _origin(quote: dict) -> str:
     return ", ".join(str(p) for p in parts if p) or f"row {quote.get('source_row', '?')}"
 
 
-def match_items(items: list[dict], history: list[dict]) -> list[dict]:
+def match_items(items: list[dict], history: list[dict], inquiry_date=None) -> list[dict]:
     """Add reference_price, matched_part_number, match_tier and past_quotes to every item,
     by comparing it against a list of past quotes (the "history").
+
+    With `inquiry_date` (YYYY-MM or YYYY-MM-DD), only quotes from months before it are used, and every
+    past quote gets its age in months (`age_months`).
 
     Each entry in `history` should look like:
         {"part_number": "G42D2365", "description": "OUTER BUSH ECCENTRIC", "price": 420}
@@ -60,6 +101,9 @@ def match_items(items: list[dict], history: list[dict]) -> list[dict]:
     Entries without a part number or price are ignored.
     """
     history = [h for h in history if h.get("part_number") and h.get("price") is not None]
+    if inquiry_date:
+        now = _month_index(inquiry_date)
+        history = [{**h, "age_months": now - _month_index(h["quoted_date"])} for h in before_date(history, inquiry_date)]
     if not history:
         for item in items:
             _set_none(item, "no history available")
@@ -127,20 +171,30 @@ def match_issues(items: list[dict]) -> list[Issue]:
             continue
         where = f"line {n} ({item['part_number'].value or '?'})"
         tier, quotes = item["match_tier"].value, item["past_quotes"].value or []
+        if tier in ("exact", "similar"):
+            q = quotes[0]
+            age = q.get("age_months")
+            rule = f" Owner rule: {owner_rule(tier, age)}." if "age_months" in q else ""
+            old_ = f", {age} months old" if age is not None else ""
         if tier == "exact":
-            prices = [q["price"] for q in quotes]
+            prices = [p["price"] for p in quotes]
             span = f", range {min(prices):g} to {max(prices):g}" if len(quotes) > 1 else ""
             issues.append(Issue(where, "past_quotes", "info",
-                                f"Quoted {len(quotes)} time(s) before{span}. Latest: {_money(quotes[0])} "
-                                f"({_origin(quotes[0])})."))
+                                f"Quoted {len(quotes)} time(s) before{span}. Latest: {_money(q)} "
+                                f"({_origin(q)}{old_}).{rule}"))
         elif tier == "similar":
-            q = quotes[0]
             issues.append(Issue(where, "past_quotes", "check",
                                 f"No past quote for this part number. Closest is {q['part_number']} "
-                                f"({q['description']}) at {_money(q)} ({_origin(q)}): a different part, "
-                                "check before using its price."))
+                                f"({q['description']}) at {_money(q)} ({_origin(q)}{old_}): a different part, "
+                                f"check before using its price.{rule}"))
         else:
             issues.append(Issue(where, "past_quotes", "info", "No similar past quote found."))
+            continue
+        mine, theirs = _unit(item["unit"].value if "unit" in item else None), _unit(q.get("unit"))
+        if mine and theirs and mine != theirs:
+            issues.append(Issue(where, "past_quotes", "check",
+                                f"Unit differs: the past price is per {theirs}, this line is per {mine}. "
+                                "Convert before comparing prices."))
     return issues
 
 
@@ -148,20 +202,28 @@ def _key(name) -> str:
     return "".join(c for c in str(name or "").lower() if c.isalnum())
 
 
+def _code(key: str) -> str:
+    """'customert' -> 't', so the masked name 'Customer T' matches the customer code 'T' in the owner's file."""
+    return key[len("customer"):] if key.startswith("customer") and len(key) > len("customer") else key
+
+
 def same_customer(a, b) -> bool:
-    """'Customer T', 'customer t (Australia)' and 'CUSTOMER T' are one customer. Short names must match exactly."""
+    """'Customer T', 'customer t (Australia)', 'CUSTOMER T' and the code 'T' are one customer.
+    Short names must match exactly."""
     a, b = _key(a), _key(b)
     if not a or not b:
         return False
-    return a == b or (min(len(a), len(b)) >= 5 and (a in b or b in a))
+    return a == b or _code(a) == _code(b) or (min(len(a), len(b)) >= 5 and (a in b or b in a))
 
 
-def match_customer(items: list[dict], history: list[dict], customer) -> list[dict]:
+def match_customer(items: list[dict], history: list[dict], customer, inquiry_date=None) -> list[dict]:
     """For a known customer, add `customer_price`: what we last quoted this customer for the same part.
 
     Same part number only (a similar part is not a loyal-customer price). Sets nothing but a missing field
     when the customer is unknown or has never been quoted this part, so the app can say so.
     """
+    if inquiry_date:
+        history = before_date(history, inquiry_date)
     mine = [h for h in history if same_customer(h.get("customer"), customer)]
     for item in items:
         pn = _normalize(item["part_number"].value)

@@ -298,8 +298,10 @@ if st.button("Read inquiry", type="primary") or st.session_state.get("last_run")
                 st.error(f"The model could not read this inquiry: {e}\n\nTry again, or switch to Rules only.")
                 st.stop()
         result = qt.check(extraction, email)
-        match_items(result.extraction.items, history)
-        match_customer(result.extraction.items, history, result.extraction.header["customer"].value)
+        received = result.extraction.header["received_date"]
+        inquiry_date = received.value if received.present else None  # only past quotes from before the inquiry
+        match_items(result.extraction.items, history, inquiry_date)
+        match_customer(result.extraction.items, history, result.extraction.header["customer"].value, inquiry_date)
         result.issues += match_issues(result.extraction.items) + customer_issues(
             result.extraction.items, result.extraction.header["customer"].value)
         RAW.mkdir(parents=True, exist_ok=True)

@@ -80,3 +80,36 @@ def test_customer_price_and_quote_document():
     result = qt.check(ex, parse_email_text("Hello", "c"))
     doc = Document(_io.BytesIO(build_quote(result, [120.0])))
     assert "1,200.00" in "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
+
+
+def test_owner_history_file_and_date_limit(tmp_path):
+    """The owner's export of 13 December 2026 uses other column names, a note row and month-only dates."""
+    from quotetool.history import load_history
+    from quotetool.matching import match_customer, match_issues, match_items, owner_rule, same_customer
+    from quotetool.schema import Extraction, Field, Status
+
+    csv = tmp_path / "h.csv"
+    csv.write_text(
+        "record_id,date_approx,customer_code,part_number,part_series,description_text,material,quantity,"
+        "unit_convention,scaled_price,record_type,won\n"
+        '#NOTE,"a note",,,,,,,,,,\n'
+        "R1,2024-03,P,P-16C,P,SCRAPER TOOL,C95510,144,SET,2350.0,quote,no\n"
+        "R2,2025-06,P,P-15C,P,SCRAPER TOOL,C95510,144,SET,2450.0,quote,no\n"
+        "R3,2023-11,P,P-15C,P,SCRAPER TOOL,C95510,120,SET,1920.0,order,yes\n")
+    hist = load_history(csv)
+    assert len(hist) == 3 and hist[0]["quote_id"] == "R1" and hist[0]["unit"] == "SET" and hist[0]["quantity"] == "144"
+
+    f = lambda v: Field(value=v, status=Status.FOUND, evidence=str(v))
+    ex = Extraction(items=[{"part_number": f("P-15C"), "description": f("SCRAPER TOOL"), "unit": f("SET")},
+                           {"part_number": f("P-18C"), "description": f("SCRAPER TOOL"), "unit": f("EA")}]).complete()
+    match_items(ex.items, hist, inquiry_date="2025-06-16")
+    first = ex.items[0]["past_quotes"].value
+    assert [q["quote_id"] for q in first] == ["R3"] and first[0]["age_months"] == 19  # R2 is the inquiry month
+    assert ex.items[1]["match_tier"].value == "similar" and ex.items[1]["past_quotes"].value[0]["quote_id"] == "R1"
+    text = " ".join(i.message for i in match_issues(ex.items))
+    assert "recalculate material price" in text and "Unit differs: the past price is per SET, this line is per EA" in text
+
+    assert owner_rule("exact", 6).startswith("usable") and owner_rule("exact", 30).startswith("only")
+    assert same_customer("Customer P", "P") and not same_customer("Customer P", "T")
+    match_customer(ex.items, hist, "Customer P", inquiry_date="2025-06-16")
+    assert ex.items[0]["customer_price"].value == 1920.0

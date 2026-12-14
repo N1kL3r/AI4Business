@@ -57,7 +57,14 @@ them without Ollama). Do not add real, unmasked customer data to the repo.
 
 The app compares every part with an archive of past quotes. Put the real export at `data/history/past_quotes.csv`
 (or `.xlsx`) with the columns `part_number`, `description`, `price`. Optional but recommended, so a match can be traced
-to the original quote: `currency`, `quoted_date`, `customer`, `quote_id`, `quantity`. Without that file the app
+to the original quote: `currency`, `quoted_date`, `customer`, `quote_id`, `quantity`, `unit`, `record_type`.
+The owner's export format (`record_id`, `date_approx`, `customer_code`, `description_text`, `unit_convention`,
+`scaled_price`, ...) is read as is; note rows starting with `#` are skipped.
+
+**Date limit:** each inquiry is only compared with past quotes from months *before* the month it was received, as the
+sales team would have seen them then. Every match shows its age and the owner's rule: same part under one year old =
+price anchor; one to two years = recalculate material price and exchange rate; older = process reference only; a
+similar part = process reference, never a price. A past price in another unit (per SET vs. per piece) is flagged. Without that file the app
 falls back to the made-up `examples/past_quotes_example.csv` and says so in the sidebar. The app lists every past quote behind a match (newest first, with the row in the file) in the
 "Past quotes for these parts" table, and adds a line per part to "What needs attention". A "similar" match is a *different*
 part, so it is marked "check" and a person must check its price.
