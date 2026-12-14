@@ -49,7 +49,7 @@ require('fs').mkdirSync(out, { recursive: true });
   await tab('Inquiry'); await shot('13_case2_inquiry_details_and_original', true);
   await tab('Evidence'); await shot('14_case2_evidence', true);
   await tab('Quotation'); await p.waitForTimeout(200);
-  await shot('15_case2_quotation_prices_set', true);
+  await shot('15_case2_quotation_no_prefill_owner_rule', true);
   const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: /Download quotation/ }).click()]);
   await dl.saveAs(`${out}/quotation_case02.docx`);
   // case 3: shorthand wording, no match

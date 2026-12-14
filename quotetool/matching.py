@@ -223,7 +223,8 @@ def match_customer(items: list[dict], history: list[dict], customer, inquiry_dat
     when the customer is unknown or has never been quoted this part, so the app can say so.
     """
     if inquiry_date:
-        history = before_date(history, inquiry_date)
+        now = _month_index(inquiry_date)
+        history = [{**h, "age_months": now - _month_index(h["quoted_date"])} for h in before_date(history, inquiry_date)]
     mine = [h for h in history if same_customer(h.get("customer"), customer)]
     for item in items:
         pn = _normalize(item["part_number"].value)

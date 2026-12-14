@@ -15,6 +15,35 @@ const TIER: Record<string, { label: string; tone: "green" | "amber" | "gray" }> 
 const tierOf = (item: Item) => TIER[show(item.match_tier?.value)] ?? TIER.none;
 const quotesOf = (item: Item) => (item.past_quotes?.value as PastQuote[] | undefined) ?? [];
 
+/** The owner's rule for a past price: under one year it can anchor the quote, after that it is recalculated,
+ *  after two years only the process is a reference. A similar part never gives a price. */
+interface PriceUse { value: number | null; usable: boolean; age: number | null; note: string }
+function ruleFor(value: unknown, months: number | null | undefined): PriceUse {
+  const v = value == null || value === "" ? null : Number(value);
+  const a = months ?? null;
+  if (v == null) return { value: null, usable: false, age: a, note: "" };
+  if (a == null) return { value: v, usable: false, age: a, note: "date unknown, check before use" };
+  if (a < 12) return { value: v, usable: true, age: a, note: `${age(a)} old` };
+  if (a < 24) return { value: v, usable: false, age: a, note: `${age(a)} old, recalculate` };
+  return { value: v, usable: false, age: a, note: `${age(a)} old, process only` };
+}
+const refUse = (item: Item): PriceUse =>
+  show(item.match_tier?.value) === "exact" ? ruleFor(item.reference_price?.value, quotesOf(item)[0]?.age_months)
+    : { value: null, usable: false, age: null, note: show(item.match_tier?.value) === "similar" ? "process reference only" : "" };
+const custUse = (item: Item): PriceUse =>
+  ruleFor(item.customer_price?.value, ((item.customer_quotes?.value as PastQuote[] | undefined) ?? [])[0]?.age_months);
+
+function PriceCell({ use }: { use: PriceUse }) {
+  if (use.value == null)
+    return use.note ? <span className="text-[12px] text-muted">{use.note}</span> : <span className="text-faint">—</span>;
+  return (
+    <>
+      <div className={use.usable ? "font-medium text-ink" : "text-muted line-through decoration-slate-300"}>{money(use.value)}</div>
+      {use.note && <div className={`text-[11.5px] ${use.usable ? "text-muted" : "text-amber-700"}`}>{use.note}</div>}
+    </>
+  );
+}
+
 const SEVERITY: Record<Issue["severity"], { title: string; hint: string; icon: typeof AlertCircle; color: string; ring: string }> = {
   blocking: { title: "Missing information", hint: "Needed before a price can be set.", icon: AlertCircle, color: "text-rose-600", ring: "border-rose-200 bg-rose-50/40" },
   check: { title: "To check", hint: "Confirm before the quotation goes out.", icon: HelpCircle, color: "text-amber-600", ring: "border-amber-200 bg-amber-50/30" },
@@ -157,7 +186,6 @@ function ItemsTab({ r }: { r: Result }) {
     <>
       <Table head={["#", "Part", "Quantity", "Material", "Drawing", "Quote history", "Ref. price", "Customer price"]} align={{ 6: "right", 7: "right" }}>
         {r.items.map((item, i) => {
-          const similar = show(item.match_tier?.value) === "similar";
           const alt = show(item.material_alternatives?.value);
           const ppu = show(item.pieces_per_unit?.value);
           return (
@@ -177,22 +205,15 @@ function ItemsTab({ r }: { r: Result }) {
               </Td>
               <Td><Value f={item.drawing_ref} blocking mono /></Td>
               <Td><HistoryCell item={item} /></Td>
-              <Td cls="num whitespace-nowrap text-right">
-                {item.reference_price?.value != null
-                  ? <><div className={similar ? "text-amber-800" : "font-medium text-ink"}>{money(item.reference_price.value)}</div>
-                      {similar && <div className="text-[11.5px] text-amber-700">of a similar part</div>}</>
-                  : <span className="text-faint">—</span>}
-              </Td>
-              <Td cls="num whitespace-nowrap text-right">
-                {item.customer_price?.value != null ? <span className="font-medium text-ink">{money(item.customer_price.value)}</span> : <span className="text-faint">—</span>}
-              </Td>
+              <Td cls="num whitespace-nowrap text-right"><PriceCell use={refUse(item)} /></Td>
+              <Td cls="num whitespace-nowrap text-right"><PriceCell use={custUse(item)} /></Td>
             </tr>
           );
         })}
       </Table>
       <div className="border-t border-line px-5 py-3">
         <Legend>
-          <span>Reference price: latest past price of the same part, or of a similar part where marked.</span>
+          <span>Prices follow the owner's rule: a past price of the same part anchors the quote for one year. Older prices are recalculated, and similar parts show no price.</span>
         </Legend>
       </div>
     </>
@@ -230,7 +251,7 @@ function HistoryTab({ r }: { r: Result }) {
                     <Td cls="font-mono text-[12.5px]">{q.part_number}</Td>
                     <Td cls="min-w-[200px]">{q.description}</Td>
                     <Td cls="num whitespace-nowrap text-right">{q.quantity} {q.unit && <span className="text-muted">{q.unit}</span>}</Td>
-                    <Td cls="num whitespace-nowrap text-right font-medium text-ink">{money(q.price, q.currency)}</Td>
+                    <Td cls="num whitespace-nowrap text-right font-medium text-ink">{t.label === "Similar part" ? <span className="text-[12px] font-normal text-muted" title="A similar part is a reference for the process, not for the price">not used</span> : money(q.price, q.currency)}</Td>
                     <Td cls="whitespace-nowrap">{q.quoted_date}{q.age_months != null && <span className="text-muted"> · {age(q.age_months)} old</span>}</Td>
                     <Td>{q.customer}</Td>
                     {t.label === "Similar part" && <Td cls="num text-right">{Number(q.similarity).toFixed(2)}</Td>}
@@ -307,11 +328,19 @@ function InquiryTab({ r }: { r: Result }) {
 }
 
 function QuotationTab({ r }: { r: Result }) {
-  const suggest = (item: Item) =>
-    (item.customer_price?.value as number | null) ?? (show(item.match_tier?.value) === "exact" ? (item.reference_price?.value as number) : null);
-  const basis = (item: Item) =>
-    item.customer_price?.value != null ? "Last price to this customer"
-      : show(item.match_tier?.value) === "exact" ? "Latest price of this part" : "No price on record";
+  const suggest = (item: Item) => {
+    const c = custUse(item), ref = refUse(item);
+    return c.usable ? c.value : ref.usable ? ref.value : null;
+  };
+  const basis = (item: Item) => {
+    const c = custUse(item), ref = refUse(item);
+    if (c.usable) return `Last price to this customer (${age(c.age)} old)`;
+    if (ref.usable) return `Latest price of this part (${age(ref.age)} old)`;
+    if (ref.value != null && ref.age != null && ref.age < 24) return `Last price ${age(ref.age)} old: recalculate material and exchange rate`;
+    if (ref.value != null) return "Last price too old or undated: calculate from scratch";
+    if (show(item.match_tier?.value) === "similar") return "Similar part only: calculate from scratch";
+    return "No record: calculate from scratch";
+  };
   const [prices, setPrices] = useState<string[]>(() => r.items.map((i) => String(suggest(i) ?? "")));
   const [company, setCompany] = useState("");
   const [error, setError] = useState("");
@@ -330,8 +359,8 @@ function QuotationTab({ r }: { r: Result }) {
   return (
     <div className="p-5">
       <p className="mb-4 max-w-3xl text-[13px] text-muted">
-        Enter the unit price for each line. The suggestion is the last price to this customer for the same part, otherwise the latest price of that part.
-        Similar parts are never pre-filled. The price is always your decision.
+        Enter the unit price for each line. A price is suggested only from the same part quoted within the last year, to this customer first.
+        Older prices and similar parts are not pre-filled. The price is always your decision.
       </p>
       <div className="overflow-hidden rounded-lg border border-line">
         <Table head={["Part", "Quantity", `Unit price${currency ? ` (${currency})` : ""}`, "Basis", "Line total"]} align={{ 1: "right", 4: "right" }}>

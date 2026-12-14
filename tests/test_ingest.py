@@ -113,3 +113,4 @@ def test_owner_history_file_and_date_limit(tmp_path):
     assert same_customer("Customer P", "P") and not same_customer("Customer P", "T")
     match_customer(ex.items, hist, "Customer P", inquiry_date="2025-06-16")
     assert ex.items[0]["customer_price"].value == 1920.0
+    assert ex.items[0]["customer_quotes"].value[0]["age_months"] == 19
